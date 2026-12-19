@@ -1,0 +1,13 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "echo 'Flutter and dependencies are installed by vercel-build.sh'",
+  "buildCommand": "tr -d '\\r' < vercel-build.sh > /tmp/luna-build.sh && LUNA_PROJECT_ROOT=\"$PWD\" bash /tmp/luna-build.sh",
+  "outputDirectory": "build/web",
+  "rewrites": [
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
+  ]
+}
