@@ -509,6 +509,41 @@ class _ModulePagesState extends State<ModulePages> {
     List<String> fields,
     _Doc document,
   ) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(18),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0D102A43),
+            blurRadius: 16,
+            offset: Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.white,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: const BorderSide(color: AppTheme.border),
+        ),
+        child: InkWell(
+          onTap: () => _viewMap(document, collection, title, fields),
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: _personCardBody(collection, title, fields, document),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _personCardBody(
+    String collection,
+    String title,
+    List<String> fields,
+    _Doc document,
+  ) {
     final data = document.data();
     final name = data[fields.first]?.toString() ?? '-';
     final secondField = fields.length > 1 ? fields[1] : null;
@@ -520,21 +555,7 @@ class _ModulePagesState extends State<ModulePages> {
         if (f != 'status' && (data[f]?.toString() ?? '').isNotEmpty) f,
     ];
     final status = data['status']?.toString() ?? '';
-    return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: AppTheme.border),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x0D102A43),
-            blurRadius: 16,
-            offset: Offset(0, 6),
-          ),
-        ],
-      ),
-      child: Column(
+    return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
@@ -612,7 +633,6 @@ class _ModulePagesState extends State<ModulePages> {
             ],
           ),
         ],
-      ),
     );
   }
 
@@ -746,7 +766,7 @@ class _ModulePagesState extends State<ModulePages> {
       IconButton(
         tooltip: 'View',
         visualDensity: VisualDensity.compact,
-        onPressed: () => _viewMap(document.data(), fields),
+        onPressed: () => _viewMap(document, collection, title, fields),
         icon: const Icon(Icons.visibility_outlined, size: 19),
       ),
       IconButton(
@@ -1190,53 +1210,125 @@ class _ModulePagesState extends State<ModulePages> {
     );
   }
 
-  void _viewMap(Map<String, dynamic> values, List<String> fields) {
+  /// Details window for one record. For patients, doctors and staff it shows
+  /// a profile with a large photo. Edit and Delete work from here too.
+  void _viewMap(
+    _Doc document,
+    String collection,
+    String title,
+    List<String> fields,
+  ) {
+    final values = document.data();
     final name = values[fields.first]?.toString() ?? '';
     final photo = values['photo'];
-    final hasPhoto = photo is String && photo.isNotEmpty;
+    final isPerson = photoModules.contains(widget.index);
+    final secondField = fields.length > 1 ? fields[1] : null;
+    final subtitle = secondField == null
+        ? ''
+        : (values[secondField]?.toString() ?? '');
+    final status = values['status']?.toString() ?? '';
+    final rows = [
+      for (final field in fields)
+        if (!isPerson || (field != fields.first && field != 'status')) field,
+    ];
     showDialog(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: Text(name.isEmpty ? 'Record details' : name),
+        title: isPerson ? null : Text(name.isEmpty ? 'Record details' : name),
         content: SizedBox(
-          width: 420,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (hasPhoto)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 16),
-                  child: _photo(photo, name, 96),
-                ),
-              for (final field in fields)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      SizedBox(
-                        width: 130,
-                        child: Text(
-                          _fieldLabel(field),
-                          style: const TextStyle(
-                            color: AppTheme.muted,
-                            fontSize: 12,
+          width: 440,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (isPerson) ...[
+                  _photo(photo, name, 120),
+                  const SizedBox(height: 14),
+                  Text(
+                    name,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                      color: AppTheme.navy,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    subtitle,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: AppTheme.blue,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  if (status.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    _statusChip(status),
+                  ],
+                  const SizedBox(height: 18),
+                  const Divider(height: 1),
+                  const SizedBox(height: 14),
+                ],
+                for (final field in rows)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SizedBox(
+                          width: 130,
+                          child: Text(
+                            _fieldLabel(field),
+                            style: const TextStyle(
+                              color: AppTheme.muted,
+                              fontSize: 13,
+                            ),
                           ),
                         ),
-                      ),
-                      Expanded(
-                        child: Text(
-                          values[field]?.toString() ?? '-',
-                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        Expanded(
+                          child: Text(
+                            values[field]?.toString() ?? '-',
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
         actions: [
+          TextButton.icon(
+            onPressed: () {
+              Navigator.pop(dialogContext);
+              _deleteRecord(
+                collection,
+                document.id,
+                name.isEmpty ? title : name,
+              );
+            },
+            icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
+            label: const Text(
+              'Delete',
+              style: TextStyle(color: Colors.redAccent),
+            ),
+          ),
+          OutlinedButton.icon(
+            onPressed: () {
+              Navigator.pop(dialogContext);
+              _firestoreDialog(
+                collection,
+                title,
+                fields,
+                documentId: document.id,
+                initial: values,
+              );
+            },
+            icon: const Icon(Icons.edit_outlined, size: 18),
+            label: const Text('Edit'),
+          ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext),
             child: const Text('Close'),
