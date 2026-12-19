@@ -10,8 +10,10 @@ class FirestoreRepository {
   CollectionReference<Map<String, dynamic>> collection(String name) =>
       firestore.collection(name);
 
+  /// Only the records the signed-in person created (each user sees their own).
   Stream<QuerySnapshot<Map<String, dynamic>>> stream(String name) {
-    return collection(name).snapshots();
+    final uid = FirebaseAuth.instance.currentUser?.uid ?? '-';
+    return collection(name).where('createdBy', isEqualTo: uid).snapshots();
   }
 
   Future<void> add(String collectionName, Map<String, dynamic> data) {
@@ -38,19 +40,21 @@ class FirestoreRepository {
     return collection(collectionName).doc(documentId).delete();
   }
 
-  /// Saves sample records into a collection in one batch, with fixed ids
-  /// (sample-01, sample-02, ...) so running it twice never duplicates them.
-  /// A marker document records that the collection has been filled, so
-  /// samples the user later deletes are not added back.
+  /// Saves the signed-in user's own copy of the sample records in one batch.
+  /// Ids are fixed per user (sample-<uid>-01, ...) so running it twice never
+  /// duplicates them. A marker document (<markerPrefix>_<uid>) records that
+  /// this user's collection has been filled, so samples the user later
+  /// deletes are not added back.
   Future<void> seed(
     String collectionName,
     List<Map<String, String>> records,
-    String markerId,
+    String markerPrefix,
   ) {
     final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return Future<void>.value();
     final batch = firestore.batch();
     for (var i = 0; i < records.length; i++) {
-      final id = 'sample-${(i + 1).toString().padLeft(2, '0')}';
+      final id = 'sample-$uid-${(i + 1).toString().padLeft(2, '0')}';
       batch.set(collection(collectionName).doc(id), <String, dynamic>{
         ...records[i],
         'createdBy': uid,
@@ -58,10 +62,14 @@ class FirestoreRepository {
         'updatedAt': FieldValue.serverTimestamp(),
       });
     }
-    batch.set(collection(collectionName).doc(markerId), <String, dynamic>{
-      'seeded': true,
-      'createdAt': FieldValue.serverTimestamp(),
-    });
+    batch.set(
+      collection(collectionName).doc('${markerPrefix}_$uid'),
+      <String, dynamic>{
+        'seeded': true,
+        'createdBy': uid,
+        'createdAt': FieldValue.serverTimestamp(),
+      },
+    );
     return batch.commit();
   }
 }

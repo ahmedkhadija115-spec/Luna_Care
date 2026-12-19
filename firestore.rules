@@ -10,6 +10,7 @@ service cloud.firestore {
       return signedIn() && request.auth.uid == userId;
     }
 
+    // Each person's own profile (name, phone, photo).
     match /users/{userId} {
       allow create: if ownsUserProfile(userId)
         && request.resource.data.keys().hasOnly([
@@ -26,59 +27,30 @@ service cloud.firestore {
       allow update, delete: if ownsUserProfile(userId);
     }
 
-    match /patients/{documentId} {
-      allow read: if signedIn();
-      allow create, update, delete: if signedIn();
+    // Hospital records: every person sees and changes ONLY the records they
+    // created themselves (the record's createdBy is their user id).
+    function hospitalCollections() {
+      return [
+        'patients', 'doctors', 'staff', 'appointments', 'departments',
+        'medicalRecords', 'laboratory', 'pharmacy', 'billing', 'beds',
+        'notifications'
+      ];
     }
 
-    match /doctors/{documentId} {
-      allow read: if signedIn();
-      allow create, update, delete: if signedIn();
+    function ownsRecord() {
+      return signedIn() && resource.data.createdBy == request.auth.uid;
     }
 
-    match /staff/{documentId} {
-      allow read: if signedIn();
-      allow create, update, delete: if signedIn();
+    function createsOwnRecord() {
+      return signedIn() && request.resource.data.createdBy == request.auth.uid;
     }
 
-    match /appointments/{documentId} {
-      allow read: if signedIn();
-      allow create, update, delete: if signedIn();
-    }
-
-    match /departments/{documentId} {
-      allow read: if signedIn();
-      allow create, update, delete: if signedIn();
-    }
-
-    match /medicalRecords/{documentId} {
-      allow read: if signedIn();
-      allow create, update, delete: if signedIn();
-    }
-
-    match /laboratory/{documentId} {
-      allow read: if signedIn();
-      allow create, update, delete: if signedIn();
-    }
-
-    match /pharmacy/{documentId} {
-      allow read: if signedIn();
-      allow create, update, delete: if signedIn();
-    }
-
-    match /billing/{documentId} {
-      allow read: if signedIn();
-      allow create, update, delete: if signedIn();
-    }
-
-    match /beds/{documentId} {
-      allow read: if signedIn();
-      allow create, update, delete: if signedIn();
-    }
-
-    match /notifications/{documentId} {
-      allow read: if signedIn();
-      allow create, update, delete: if signedIn();
+    match /{collection}/{documentId} {
+      allow read, delete: if collection in hospitalCollections() && ownsRecord();
+      allow create: if collection in hospitalCollections() && createsOwnRecord();
+      allow update: if collection in hospitalCollections()
+        && ownsRecord()
+        && request.resource.data.createdBy == resource.data.createdBy;
     }
 
     match /{document=**} {

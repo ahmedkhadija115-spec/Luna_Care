@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 
 import '../core/app_theme.dart';
+import '../core/current_user.dart';
 import 'dashboard_page.dart';
 import 'module_pages.dart';
 
 /// Shown in the sidebar so you can tell which version is live on Vercel.
-const appVersionLabel = 'Version 4';
+const appVersionLabel = 'Version 5';
 
 // Page number -> tabs shown on that page: (tab label, ModulePages index).
 // Pages 0-6 are in the sidebar. Page 7 (Notifications) opens from the bell
@@ -246,40 +247,47 @@ class _Sidebar extends StatelessWidget {
                 },
               ),
             ),
-            Container(
-              margin: const EdgeInsets.fromLTRB(12, 0, 12, 4),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
+            // Signed-in person's card. Click it to open My Profile.
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+              child: Material(
                 color: const Color(0xFF1A3A5A),
                 borderRadius: BorderRadius.circular(14),
-              ),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () => onSelected(8),
+                  child: Padding(
+              padding: const EdgeInsets.all(12),
               child: Row(
                 children: [
-                  const CircleAvatar(
-                    radius: 19,
-                    backgroundImage: AssetImage('assets/images/photo4.jpg'),
+                  CurrentUserBuilder(
+                    builder: (context, me) => UserAvatar(profile: me, size: 38),
                   ),
                   const SizedBox(width: 10),
-                  const Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Alex Morgan',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
+                  Expanded(
+                    child: CurrentUserBuilder(
+                      builder: (context, me) => Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            me.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
-                        ),
-                        Text(
-                          'Administrator',
-                          style: TextStyle(
-                            color: Color(0xFFAAC0D4),
-                            fontSize: 11,
+                          const Text(
+                            UserProfile.roleLabel,
+                            style: TextStyle(
+                              color: Color(0xFFAAC0D4),
+                              fontSize: 11,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                   IconButton(
@@ -292,6 +300,9 @@ class _Sidebar extends StatelessWidget {
                     ),
                   ),
                 ],
+              ),
+                  ),
+                ),
               ),
             ),
             const Padding(
@@ -394,9 +405,9 @@ class _MainArea extends StatelessWidget {
                         width: 2,
                       ),
                     ),
-                    child: const CircleAvatar(
-                      radius: 17,
-                      backgroundImage: AssetImage('assets/images/photo4.jpg'),
+                    child: CurrentUserBuilder(
+                      builder: (context, me) =>
+                          UserAvatar(profile: me, size: 34),
                     ),
                   ),
                 ),

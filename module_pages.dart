@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../core/app_theme.dart';
+import '../core/current_user.dart';
 import '../data/firestore_repository.dart';
 import '../data/sample_records.dart';
 
@@ -210,9 +211,12 @@ class _ModulePagesState extends State<ModulePages> {
   /// snapshot that came from the server (not the local cache), so it never
   /// mistakes "not loaded yet" for "empty".
   void _seedIfNeeded(String collection, QuerySnapshot<Map<String, dynamic>> snap) {
-    if (_seedChecked.contains(collection) || snap.metadata.isFromCache) return;
-    _seedChecked.add(collection);
-    if (snap.docs.any((d) => d.id == _markerId)) return;
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+    final key = '$uid/$collection';
+    if (_seedChecked.contains(key) || snap.metadata.isFromCache) return;
+    _seedChecked.add(key);
+    if (snap.docs.any((d) => d.id.startsWith(_markerId))) return;
     final samples = sampleRecords[collection];
     if (samples == null) return;
     _runSeed(collection, samples);
@@ -226,7 +230,8 @@ class _ModulePagesState extends State<ModulePages> {
       await FirestoreRepository.instance.seed(collection, samples, _markerId);
     } catch (_) {
       // Allow another try next time the page is opened.
-      _seedChecked.remove(collection);
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      _seedChecked.remove('$uid/$collection');
     }
   }
 
@@ -248,7 +253,7 @@ class _ModulePagesState extends State<ModulePages> {
         final snap = snapshot.data;
         if (snap != null) _seedIfNeeded(collection, snap);
         final docs = (snap?.docs ?? const <_Doc>[])
-            .where((d) => d.id != _markerId)
+            .where((d) => !d.id.startsWith(_markerId))
             .toList();
         final q = query.trim().toLowerCase();
         final filtered = q.isEmpty
@@ -1438,15 +1443,24 @@ class _ModulePagesState extends State<ModulePages> {
   }
 
   Widget _profile() {
-    final user = FirebaseAuth.instance.currentUser;
-    final displayName = (user?.displayName ?? '').trim().isNotEmpty
-        ? user!.displayName!.trim()
-        : 'Alex Morgan';
+    return CurrentUserBuilder(builder: (context, me) => _profileCard(me));
+  }
+
+  Widget _profileCard(UserProfile me) {
+    const months = [
+      'January', 'February', 'March', 'April', 'May', 'June', 'July',
+      'August', 'September', 'October', 'November', 'December',
+    ];
+    final since = me.memberSince;
     final info = [
-      (Icons.email_outlined, 'Email', user?.email ?? 'alex.morgan@lunacare.com'),
-      (Icons.phone_outlined, 'Phone', '(415) 555-0100'),
-      (Icons.apartment_outlined, 'Department', 'Administration'),
-      (Icons.event_outlined, 'Member since', 'March 2024'),
+      (Icons.email_outlined, 'Email', me.email.isEmpty ? '-' : me.email),
+      (Icons.phone_outlined, 'Phone', me.phone.isEmpty ? '-' : me.phone),
+      (Icons.badge_outlined, 'Role', UserProfile.roleLabel),
+      (
+        Icons.event_outlined,
+        'Member since',
+        since == null ? '-' : '${months[since.month - 1]} ${since.year}',
+      ),
     ];
     return Container(
       decoration: BoxDecoration(
@@ -1488,7 +1502,10 @@ class _ModulePagesState extends State<ModulePages> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
+                  Wrap(
+                    spacing: 18,
+                    runSpacing: 14,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Container(
                         padding: const EdgeInsets.all(3),
@@ -1496,32 +1513,49 @@ class _ModulePagesState extends State<ModulePages> {
                           color: Colors.white,
                           shape: BoxShape.circle,
                         ),
-                        child: _photo('assets/images/photo4.jpg', displayName, 84),
+                        child: UserAvatar(profile: me, size: 96),
                       ),
-                      const SizedBox(width: 18),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              displayName,
-                              style: const TextStyle(
-                                fontSize: 22,
-                                fontWeight: FontWeight.w800,
-                                color: AppTheme.navy,
-                              ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            me.name,
+                            style: const TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.w800,
+                              color: AppTheme.navy,
                             ),
-                            const Text(
-                              'Hospital Administrator',
-                              style: TextStyle(color: AppTheme.muted),
-                            ),
-                          ],
+                          ),
+                          const Text(
+                            UserProfile.roleLabel,
+                            style: TextStyle(color: AppTheme.muted),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: () => _changeMyPhoto(),
+                        icon: const Icon(Icons.photo_camera_outlined, size: 18),
+                        label: Text(
+                          me.photo.isEmpty ? 'Add photo' : 'Change photo',
                         ),
                       ),
+                      if (me.photo.isNotEmpty)
+                        TextButton(
+                          onPressed: () => _removeMyPhoto(),
+                          child: const Text('Remove photo'),
+                        ),
                       OutlinedButton.icon(
-                        onPressed: _editName,
+                        onPressed: () => _editName(me.name),
                         icon: const Icon(Icons.edit_outlined, size: 18),
-                        label: const Text('Edit'),
+                        label: const Text('Edit name'),
                       ),
                     ],
                   ),
@@ -1576,6 +1610,27 @@ class _ModulePagesState extends State<ModulePages> {
         ),
       ),
     );
+  }
+
+  /// Lets the signed-in person pick their own profile picture.
+  Future<void> _changeMyPhoto() async {
+    final picked = await _pickPhoto();
+    if (picked == null) return;
+    try {
+      await saveMyProfile({'photo': picked});
+      _snack('Profile photo updated');
+    } on FirebaseException catch (error) {
+      _snack(error.message ?? 'Could not save the photo');
+    }
+  }
+
+  Future<void> _removeMyPhoto() async {
+    try {
+      await saveMyProfile({'photo': ''});
+      _snack('Profile photo removed');
+    } on FirebaseException catch (error) {
+      _snack(error.message ?? 'Could not remove the photo');
+    }
   }
 
   Widget _settings() {
@@ -1807,14 +1862,14 @@ class _ModulePagesState extends State<ModulePages> {
   }
 
   /// Lets the signed-in user change the name shown on their profile.
-  void _editName() {
+  void _editName(String currentName) {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return;
-    final controller = TextEditingController(text: user.displayName ?? '');
+    final controller = TextEditingController(text: currentName);
     showDialog(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Edit profile name'),
+        title: const Text('Edit your name'),
         content: SizedBox(
           width: 380,
           child: TextField(
@@ -1837,12 +1892,11 @@ class _ModulePagesState extends State<ModulePages> {
               }
               try {
                 await user.updateDisplayName(name);
-                await user.reload();
+                await saveMyProfile({'fullName': name});
                 if (dialogContext.mounted) Navigator.pop(dialogContext);
-                if (mounted) setState(() {});
-                _snack('Profile updated');
-              } on FirebaseAuthException catch (error) {
-                _snack(error.message ?? 'Could not update the profile');
+                _snack('Name updated');
+              } on FirebaseException catch (error) {
+                _snack(error.message ?? 'Could not update your name');
               }
             },
             child: const Text('Save'),

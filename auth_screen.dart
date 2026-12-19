@@ -82,7 +82,7 @@ class _AuthScreenState extends State<AuthScreen> {
                   'email': email,
                   'phoneNumber': phoneController.text.trim(),
                   'registrationDate': FieldValue.serverTimestamp(),
-                  'role': 'administrator',
+                  'role': 'user',
                 });
           } on FirebaseException catch (error) {
             final detail =

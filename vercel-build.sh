@@ -78,6 +78,7 @@ if [ -z "${APP_DIR}" ] && [ -f "${PROJECT_ROOT}/pubspec.yaml" ] && [ -f "${PROJE
   place main.dart lib
   place firebase_options.dart lib
   place app_theme.dart lib/core
+  place current_user.dart lib/core
   place firestore_repository.dart lib/data
   place demo_data.dart lib/data
   place sample_records.dart lib/data

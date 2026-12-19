@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../core/app_theme.dart';
+import '../core/current_user.dart';
 import '../data/demo_data.dart';
 
 /// Opens a page of the app: (page number, tab inside the page, open "add" form).
@@ -53,6 +54,14 @@ class DashboardPage extends StatelessWidget {
     );
   }
 
+  /// "Good morning", "Good afternoon" or "Good evening", by the clock.
+  static String _greeting() {
+    final hour = DateTime.now().hour;
+    if (hour < 12) return 'Good morning';
+    if (hour < 17) return 'Good afternoon';
+    return 'Good evening';
+  }
+
   Widget _content(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
     final cross = width > 1500
@@ -73,12 +82,14 @@ class DashboardPage extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'Good morning, Alex',
-                      style: TextStyle(
-                        fontSize: 26,
-                        fontWeight: FontWeight.w800,
-                        color: Colors.white,
+                    CurrentUserBuilder(
+                      builder: (context, me) => Text(
+                        '${_greeting()}, ${me.firstName}',
+                        style: const TextStyle(
+                          fontSize: 26,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                        ),
                       ),
                     ),
                     const SizedBox(height: 4),
