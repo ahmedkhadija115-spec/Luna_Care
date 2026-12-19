@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../core/app_theme.dart';
@@ -26,13 +28,7 @@ class DashboardPage extends StatelessWidget {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                Image.asset(
-                  'assets/images/photo1.jpg',
-                  fit: BoxFit.cover,
-                  alignment: const Alignment(0, -0.3),
-                  errorBuilder: (context, error, stack) =>
-                      const ColoredBox(color: AppTheme.navy),
-                ),
+                const _BackgroundSlideshow(),
                 const DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
@@ -196,6 +192,89 @@ class DashboardPage extends StatelessWidget {
             },
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Dashboard background: hospital photos that take turns. Each photo slowly
+/// zooms in, then fades smoothly into the next one.
+class _BackgroundSlideshow extends StatefulWidget {
+  const _BackgroundSlideshow();
+  @override
+  State<_BackgroundSlideshow> createState() => _BackgroundSlideshowState();
+}
+
+class _BackgroundSlideshowState extends State<_BackgroundSlideshow> {
+  // Photo and the part of it to keep in view.
+  static const _slides = <(String, Alignment)>[
+    ('assets/images/photo1.jpg', Alignment(0, -0.3)), // hospital building
+    ('assets/images/photo2.jpg', Alignment(0, 0.1)), // patient ward
+    ('assets/images/photo5.jpg', Alignment.center), // stethoscope
+  ];
+  static const _showFor = Duration(seconds: 6);
+  static const _fadeFor = Duration(milliseconds: 1600);
+
+  int _index = 0;
+  Timer? _timer;
+  bool _precached = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(_showFor, (_) {
+      if (!mounted) return;
+      setState(() => _index = (_index + 1) % _slides.length);
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Load every photo in advance so the change is smooth, never blank.
+    if (!_precached) {
+      _precached = true;
+      for (final slide in _slides) {
+        precacheImage(AssetImage(slide.$1), context);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final slide = _slides[_index];
+    return ClipRect(
+      child: ColoredBox(
+      color: AppTheme.navy,
+      child: AnimatedSwitcher(
+        duration: _fadeFor,
+        switchInCurve: Curves.easeInOut,
+        switchOutCurve: Curves.easeInOut,
+        layoutBuilder: (current, previous) => Stack(
+          fit: StackFit.expand,
+          children: [...previous, if (current != null) current],
+        ),
+        child: TweenAnimationBuilder<double>(
+          key: ValueKey(_index),
+          tween: Tween(begin: 1.0, end: 1.1),
+          duration: _showFor + _fadeFor,
+          curve: Curves.linear,
+          builder: (context, scale, child) =>
+              Transform.scale(scale: scale, child: child),
+          child: Image.asset(
+            slide.$1,
+            fit: BoxFit.cover,
+            alignment: slide.$2,
+            errorBuilder: (context, error, stack) => const SizedBox(),
+          ),
+        ),
+      ),
       ),
     );
   }
