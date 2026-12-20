@@ -1,12 +1,14 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
 import '../core/app_theme.dart';
 import '../core/current_user.dart';
+import '../data/firestore_repository.dart';
 import 'dashboard_page.dart';
 import 'module_pages.dart';
 
 /// Shown in the sidebar so you can tell which version is live on Vercel.
-const appVersionLabel = 'Version 6';
+const appVersionLabel = 'Version 7';
 
 // Page number -> tabs shown on that page: (tab label, ModulePages index).
 // Pages 0-6 are in the sidebar. Page 7 (Notifications) opens from the bell
@@ -279,9 +281,9 @@ class _Sidebar extends StatelessWidget {
                               fontWeight: FontWeight.w700,
                             ),
                           ),
-                          const Text(
-                            UserProfile.roleLabel,
-                            style: TextStyle(
+                          Text(
+                            me.roleLabel,
+                            style: const TextStyle(
                               color: Color(0xFFAAC0D4),
                               fontSize: 11,
                             ),
@@ -362,31 +364,14 @@ class _MainArea extends StatelessWidget {
                   ),
                 ),
               ),
-              Stack(
-                children: [
-                  IconButton(
-                    tooltip: 'Notifications',
-                    onPressed: () => onOpen(7, 0, false),
-                    icon: Icon(
-                      selected == 7
-                          ? Icons.notifications_rounded
-                          : Icons.notifications_none_rounded,
-                      color: selected == 7 ? AppTheme.blue : null,
-                    ),
-                  ),
-                  Positioned(
-                    right: 9,
-                    top: 9,
-                    child: Container(
-                      width: 8,
-                      height: 8,
-                      decoration: const BoxDecoration(
-                        color: Colors.red,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                  ),
-                ],
+              IconButton(
+                tooltip: 'Search everything',
+                onPressed: () => _openSearch(context, onOpen),
+                icon: const Icon(Icons.search_rounded),
+              ),
+              _NotificationBell(
+                active: selected == 7,
+                onTap: () => onOpen(7, 0, false),
               ),
               const SizedBox(width: 6),
               Tooltip(
@@ -524,4 +509,219 @@ class _TabbedPageState extends State<_TabbedPage> {
     _addPending = false;
     return pending;
   }
+}
+
+/// Bell icon with the number of New and Urgent notifications.
+/// The badge disappears when there is nothing unread.
+class _NotificationBell extends StatefulWidget {
+  final bool active;
+  final VoidCallback onTap;
+  const _NotificationBell({required this.active, required this.onTap});
+
+  @override
+  State<_NotificationBell> createState() => _NotificationBellState();
+}
+
+class _NotificationBellState extends State<_NotificationBell> {
+  late final Stream<QuerySnapshot<Map<String, dynamic>>> _stream =
+      FirestoreRepository.instance.stream('notifications');
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: _stream,
+      builder: (context, snapshot) {
+        final docs =
+            snapshot.data?.docs ??
+            const <QueryDocumentSnapshot<Map<String, dynamic>>>[];
+        var unread = 0;
+        for (final d in docs) {
+          if (FirestoreRepository.isMarker(d.id)) continue;
+          final status = (d.data()['status']?.toString() ?? '').toLowerCase();
+          if (status == 'new' || status == 'urgent') unread++;
+        }
+        return Stack(
+          clipBehavior: Clip.none,
+          children: [
+            IconButton(
+              tooltip: unread == 0
+                  ? 'Notifications'
+                  : '$unread unread notifications',
+              onPressed: widget.onTap,
+              icon: Icon(
+                widget.active
+                    ? Icons.notifications_rounded
+                    : Icons.notifications_none_rounded,
+                color: widget.active ? AppTheme.blue : null,
+              ),
+            ),
+            if (unread > 0)
+              Positioned(
+                right: 4,
+                top: 4,
+                child: IgnorePointer(
+                  child: Container(
+                    constraints: const BoxConstraints(minWidth: 18),
+                    height: 18,
+                    padding: const EdgeInsets.symmetric(horizontal: 5),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFE5484D),
+                      borderRadius: BorderRadius.circular(9),
+                      border: Border.all(color: Colors.white, width: 1.5),
+                    ),
+                    child: Text(
+                      unread > 9 ? '9+' : '$unread',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+// What search looks through: (collection, label, page, tab, title field,
+// detail field). Clicking a result opens that page and tab.
+const _searchSources = <(String, String, int, int, String, String)>[
+  ('patients', 'Patient', 1, 0, 'name', 'department'),
+  ('doctors', 'Doctor', 2, 0, 'name', 'specialty'),
+  ('staff', 'Staff', 2, 1, 'name', 'role'),
+  ('appointments', 'Appointment', 3, 0, 'patient', 'time'),
+  ('medicalRecords', 'Medical record', 4, 0, 'patient', 'diagnosis'),
+  ('laboratory', 'Lab test', 4, 1, 'test', 'patient'),
+  ('pharmacy', 'Medication', 4, 2, 'medication', 'status'),
+  ('departments', 'Department', 5, 0, 'name', 'head'),
+  ('beds', 'Ward', 5, 1, 'ward', 'status'),
+  ('billing', 'Invoice', 6, 0, 'invoice', 'patient'),
+];
+
+// Fields that are not shown to people, so search ignores them.
+const _hiddenFields = {'photo', 'createdBy', 'createdAt', 'updatedAt'};
+
+/// Search window: one box that searches every page at once.
+void _openSearch(BuildContext context, OpenPage onOpen) {
+  final everything = Future.wait(
+    _searchSources.map((source) => FirestoreRepository.instance.list(source.$1)),
+  );
+  var query = '';
+  showDialog(
+    context: context,
+    builder: (dialogContext) => StatefulBuilder(
+      builder: (context, setDialogState) => AlertDialog(
+        title: TextField(
+          autofocus: true,
+          onChanged: (value) => setDialogState(() => query = value),
+          decoration: const InputDecoration(
+            prefixIcon: Icon(Icons.search_rounded),
+            hintText: 'Search patients, doctors, appointments, invoices...',
+          ),
+        ),
+        content: SizedBox(
+          width: 580,
+          height: 420,
+          child: FutureBuilder<List<List<Map<String, dynamic>>>>(
+            future: everything,
+            builder: (context, snapshot) {
+              if (snapshot.hasError) {
+                return const Center(
+                  child: Text('Search is unavailable right now.'),
+                );
+              }
+              final data = snapshot.data;
+              if (data == null) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              final q = query.trim().toLowerCase();
+              if (q.isEmpty) {
+                return const Center(
+                  child: Text(
+                    'Type a name, ID, diagnosis, test or invoice number.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: AppTheme.muted),
+                  ),
+                );
+              }
+              final hits = <(String, int, int, String, String)>[];
+              for (var i = 0; i < _searchSources.length; i++) {
+                final source = _searchSources[i];
+                for (final record in data[i]) {
+                  final matches = record.entries.any(
+                    (e) =>
+                        !_hiddenFields.contains(e.key) &&
+                        e.value.toString().toLowerCase().contains(q),
+                  );
+                  if (matches) {
+                    hits.add((
+                      source.$2,
+                      source.$3,
+                      source.$4,
+                      record[source.$5]?.toString() ?? '-',
+                      record[source.$6]?.toString() ?? '',
+                    ));
+                  }
+                }
+              }
+              if (hits.isEmpty) {
+                return Center(
+                  child: Text(
+                    'No results for "${query.trim()}".',
+                    style: const TextStyle(color: AppTheme.muted),
+                  ),
+                );
+              }
+              final shown = hits.length > 50 ? 50 : hits.length;
+              return ListView.separated(
+                itemCount: shown,
+                separatorBuilder: (context, i) => const Divider(height: 1),
+                itemBuilder: (context, i) {
+                  final hit = hits[i];
+                  return ListTile(
+                    leading: CircleAvatar(
+                      backgroundColor: const Color(0xFFEAF1FF),
+                      child: Text(
+                        hit.$1[0],
+                        style: const TextStyle(
+                          color: AppTheme.blue,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    title: Text(
+                      hit.$4,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: Text(
+                      hit.$5.isEmpty ? hit.$1 : '${hit.$1} · ${hit.$5}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () {
+                      Navigator.pop(dialogContext);
+                      onOpen(hit.$2, hit.$3, false);
+                    },
+                  );
+                },
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    ),
+  );
 }

@@ -9,6 +9,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../core/app_theme.dart';
 import '../core/current_user.dart';
+import '../core/printing.dart';
 import '../data/firestore_repository.dart';
 
 typedef _Doc = QueryDocumentSnapshot<Map<String, dynamic>>;
@@ -33,6 +34,7 @@ class ModulePages extends StatefulWidget {
 class _ModulePagesState extends State<ModulePages> {
   String query = '';
   Stream<QuerySnapshot<Map<String, dynamic>>>? _stream;
+  Future<Map<String, List<Map<String, dynamic>>>>? _reportData;
 
 
   static const moduleFields = <int, List<String>>{
@@ -161,6 +163,7 @@ class _ModulePagesState extends State<ModulePages> {
   void initState() {
     super.initState();
     final collection = moduleCollections[widget.index];
+    if (widget.index == 12) _reportData = _loadReportData();
     if (collection != null) {
       _stream = FirestoreRepository.instance.stream(collection);
       if (widget.openAddOnStart) {
@@ -1443,6 +1446,10 @@ class _ModulePagesState extends State<ModulePages> {
     List<String> fields,
   ) {
     final values = document.data();
+    if (collection == 'notifications' &&
+        (values['status']?.toString() ?? '').toLowerCase() == 'new') {
+      _markRead(document.id);
+    }
     final name = values[fields.first]?.toString() ?? '';
     final photo = values['photo'];
     final isPerson = photoModules.contains(widget.index);
@@ -1455,12 +1462,18 @@ class _ModulePagesState extends State<ModulePages> {
       for (final field in fields)
         if (!isPerson || (field != fields.first && field != 'status')) field,
     ];
+    // Patients and doctors also show their history from the other pages.
+    final history = _historySpec[collection];
+    final historyFuture = history == null || name.trim().isEmpty
+        ? null
+        : _loadHistory(history, name);
+    final isInvoice = collection == 'billing';
     showDialog(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: isPerson ? null : Text(name.isEmpty ? 'Record details' : name),
         content: SizedBox(
-          width: 440,
+          width: history == null ? 440 : 600,
           child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -1519,11 +1532,40 @@ class _ModulePagesState extends State<ModulePages> {
                       ],
                     ),
                   ),
+                if (history != null && historyFuture != null) ...[
+                  const SizedBox(height: 6),
+                  const Divider(height: 1),
+                  const SizedBox(height: 14),
+                  FutureBuilder<List<List<Map<String, dynamic>>>>(
+                    future: historyFuture,
+                    builder: (context, snapshot) =>
+                        _historyView(history, snapshot),
+                  ),
+                ],
               ],
             ),
           ),
         ),
         actions: [
+          if (isInvoice)
+            OutlinedButton.icon(
+              onPressed: () {
+                final opened = printInvoice(
+                  {
+                    for (final f in fields) f: values[f]?.toString() ?? '',
+                  },
+                  issuedTo: values['patient']?.toString() ?? '-',
+                  preparedBy:
+                      FirebaseAuth.instance.currentUser?.displayName ??
+                      'LUNA CARE',
+                );
+                if (!opened) {
+                  _snack('Please allow pop-ups for this site to print');
+                }
+              },
+              icon: const Icon(Icons.print_outlined, size: 18),
+              label: const Text('Print invoice'),
+            ),
           TextButton.icon(
             onPressed: () {
               Navigator.pop(dialogContext);
@@ -1562,37 +1604,326 @@ class _ModulePagesState extends State<ModulePages> {
     );
   }
 
+  // History shown inside a patient's or doctor's details window:
+  // (section title, collection, field that holds the name, fields to show).
+  static const _historySpec = <String, List<(String, String, String, List<String>)>>{
+    'patients': [
+      ('Appointments', 'appointments', 'patient', ['time', 'doctor', 'type']),
+      ('Medical records', 'medicalRecords', 'patient', ['date', 'diagnosis', 'doctor']),
+      ('Lab tests', 'laboratory', 'patient', ['date', 'test', 'priority']),
+      ('Invoices', 'billing', 'patient', ['date', 'invoice', 'amount']),
+    ],
+    'doctors': [
+      ('Appointments', 'appointments', 'doctor', ['time', 'patient', 'type']),
+      ('Medical records', 'medicalRecords', 'doctor', ['date', 'patient', 'diagnosis']),
+    ],
+  };
+
+  Future<List<List<Map<String, dynamic>>>> _loadHistory(
+    List<(String, String, String, List<String>)> spec,
+    String name,
+  ) {
+    final wanted = name.trim().toLowerCase();
+    return Future.wait(
+      spec.map((section) async {
+        final rows = await FirestoreRepository.instance.list(section.$2);
+        return [
+          for (final r in rows)
+            if ((r[section.$3]?.toString() ?? '').trim().toLowerCase() ==
+                wanted)
+              r,
+        ];
+      }),
+    );
+  }
+
+  Widget _historyView(
+    List<(String, String, String, List<String>)> spec,
+    AsyncSnapshot<List<List<Map<String, dynamic>>>> snapshot,
+  ) {
+    if (snapshot.hasError) {
+      return const Text(
+        'Could not load history.',
+        style: TextStyle(color: AppTheme.muted),
+      );
+    }
+    final data = snapshot.data;
+    if (data == null) {
+      return const Padding(
+        padding: EdgeInsets.all(16),
+        child: Center(
+          child: SizedBox(
+            width: 22,
+            height: 22,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        ),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'History',
+          style: TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w800,
+            color: AppTheme.navy,
+          ),
+        ),
+        const SizedBox(height: 10),
+        for (var i = 0; i < spec.length; i++) ...[
+          Text(
+            '${spec[i].$1} (${data[i].length})',
+            style: const TextStyle(
+              fontWeight: FontWeight.w700,
+              color: AppTheme.blue,
+              fontSize: 13,
+            ),
+          ),
+          const SizedBox(height: 6),
+          if (data[i].isEmpty)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 12),
+              child: Text(
+                'None yet',
+                style: TextStyle(color: AppTheme.muted, fontSize: 12),
+              ),
+            )
+          else
+            for (final r in data[i].take(5))
+              Container(
+                margin: const EdgeInsets.only(bottom: 6),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  color: AppTheme.background,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${r[spec[i].$4[1]] ?? '-'}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                            ),
+                          ),
+                          Text(
+                            '${r[spec[i].$4[0]] ?? '-'}  ·  ${r[spec[i].$4[2]] ?? '-'}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: AppTheme.muted,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if ((r['status']?.toString() ?? '').isNotEmpty)
+                      _statusChip(r['status'].toString()),
+                  ],
+                ),
+              ),
+          const SizedBox(height: 8),
+        ],
+      ],
+    );
+  }
+
   // ---------------------------------------------------------------------------
   // Reports, profile, settings
   // ---------------------------------------------------------------------------
 
+  Future<void> _markRead(String documentId) async {
+    try {
+      await FirestoreRepository.instance.update('notifications', documentId, {
+        'status': 'Read',
+      });
+    } catch (_) {
+      // Not important enough to bother the user.
+    }
+  }
+
+  static const _reportCollections = [
+    'patients',
+    'appointments',
+    'beds',
+    'billing',
+    'laboratory',
+    'pharmacy',
+  ];
+
+  Future<Map<String, List<Map<String, dynamic>>>> _loadReportData() async {
+    final lists = await Future.wait(
+      _reportCollections.map((name) => FirestoreRepository.instance.list(name)),
+    );
+    return {
+      for (var i = 0; i < _reportCollections.length; i++)
+        _reportCollections[i]: lists[i],
+    };
+  }
+
+  /// Reports page: numbers and charts calculated from the user's records.
   Widget _analytics() {
-    const tiles = [
-      ('Patient admissions', '+18.4%', 'vs. last month', Icons.trending_up_rounded, AppTheme.blue),
-      ('Average stay', '3.2 days', 'per admission', Icons.schedule_rounded, AppTheme.teal),
-      ('Bed occupancy', '78.6%', 'all wards', Icons.local_hotel_rounded, AppTheme.green),
-      ('Revenue this month', '\$184,320', '+6.1% vs. last month', Icons.payments_rounded, Color(0xFF7C5CFC)),
-      ('Lab tests completed', '1,126', 'this month', Icons.science_rounded, Color(0xFFE38B12)),
-      ('Patient satisfaction', '4.8 / 5', 'from 932 reviews', Icons.star_rounded, Color(0xFFE5484D)),
-    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _banner(
           title: 'Reports & Analytics',
-          subtitle: 'Key numbers for LUNA CARE this month',
+          subtitle: 'Live numbers calculated from your LUNA CARE records',
+          action: FilledButton.icon(
+            onPressed: () => setState(() => _reportData = _loadReportData()),
+            icon: const Icon(Icons.refresh_rounded, size: 20),
+            label: const Text('Refresh'),
+            style: FilledButton.styleFrom(
+              backgroundColor: Colors.white,
+              foregroundColor: AppTheme.navy,
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+              textStyle: const TextStyle(fontWeight: FontWeight.w800),
+            ),
+          ),
         ),
         const SizedBox(height: 22),
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final w = constraints.maxWidth;
-            final columns = w > 900
-                ? 3
-                : w > 560
-                ? 2
-                : 1;
-            final tileWidth = (w - 16 * (columns - 1)) / columns;
-            return Wrap(
+        FutureBuilder<Map<String, List<Map<String, dynamic>>>>(
+          future: _reportData,
+          builder: (context, snapshot) {
+            if (snapshot.hasError) {
+              return _message(
+                'Unable to load reports',
+                snapshot.error.toString(),
+                isError: true,
+              );
+            }
+            final data = snapshot.data;
+            if (data == null) {
+              return const SizedBox(
+                height: 220,
+                child: Center(child: CircularProgressIndicator()),
+              );
+            }
+            return _reportBody(data);
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _reportBody(Map<String, List<Map<String, dynamic>>> data) {
+    String status(Map<String, dynamic> r) =>
+        (r['status']?.toString() ?? '').toLowerCase();
+    int count(String name, bool Function(Map<String, dynamic>) test) =>
+        (data[name] ?? const []).where(test).length;
+    int number(Object? v) =>
+        int.tryParse((v?.toString() ?? '').replaceAll(RegExp(r'[^0-9]'), '')) ??
+        0;
+    double money(Object? v) =>
+        double.tryParse(
+          (v?.toString() ?? '').replaceAll(RegExp(r'[^0-9.]'), ''),
+        ) ??
+        0;
+    String dollars(double v) => '\$${_withCommas(v.round().toString())}';
+
+    final patients = data['patients'] ?? const [];
+    final appointments = data['appointments'] ?? const [];
+    final beds = data['beds'] ?? const [];
+    final billing = data['billing'] ?? const [];
+    final lab = data['laboratory'] ?? const [];
+
+    final capacity = beds.fold<int>(0, (t, w) => t + number(w['capacity']));
+    final occupied = beds.fold<int>(0, (t, w) => t + number(w['occupied']));
+    final occupancy = capacity == 0 ? 0 : (occupied * 100 / capacity).round();
+
+    var collected = 0.0;
+    var outstanding = 0.0;
+    for (final invoice in billing) {
+      if (status(invoice) == 'paid') {
+        collected += money(invoice['amount']);
+      } else {
+        outstanding += money(invoice['amount']);
+      }
+    }
+
+    final tiles = [
+      (
+        'Patients',
+        '${patients.length}',
+        '${count('patients', (r) => status(r) == 'admitted')} admitted · '
+            '${count('patients', (r) => status(r) == 'outpatient')} outpatient',
+        Icons.groups_2_rounded,
+        AppTheme.blue,
+      ),
+      (
+        'Appointments',
+        '${appointments.length}',
+        '${count('appointments', (r) => status(r) == 'completed')} completed · '
+            '${count('appointments', (r) => status(r) == 'cancelled')} cancelled',
+        Icons.calendar_month_rounded,
+        const Color(0xFF7C5CFC),
+      ),
+      (
+        'Bed occupancy',
+        '$occupancy%',
+        '$occupied of $capacity beds in use',
+        Icons.local_hotel_rounded,
+        AppTheme.green,
+      ),
+      (
+        'Revenue collected',
+        dollars(collected),
+        '${count('billing', (r) => status(r) == 'paid')} paid invoices',
+        Icons.payments_rounded,
+        AppTheme.teal,
+      ),
+      (
+        'Outstanding',
+        dollars(outstanding),
+        '${count('billing', (r) => status(r) == 'overdue')} overdue invoices',
+        Icons.pending_actions_rounded,
+        const Color(0xFFE5484D),
+      ),
+      (
+        'Lab tests',
+        '${count('laboratory', (r) => status(r) == 'completed')} / ${lab.length}',
+        '${count('laboratory', (r) => (r['priority']?.toString() ?? '').toLowerCase() == 'urgent')} urgent',
+        Icons.science_rounded,
+        const Color(0xFFE38B12),
+      ),
+    ];
+
+    Map<String, int> byField(String name, String field) {
+      final result = <String, int>{};
+      for (final r in data[name] ?? const <Map<String, dynamic>>[]) {
+        final key = (r[field]?.toString() ?? '').trim();
+        if (key.isEmpty) continue;
+        result[key] = (result[key] ?? 0) + 1;
+      }
+      return result;
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final w = constraints.maxWidth;
+        final columns = w > 900
+            ? 3
+            : w > 560
+            ? 2
+            : 1;
+        final tileWidth = (w - 16 * (columns - 1)) / columns;
+        final chartWidth = w > 900 ? (w - 16) / 2 : w;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
               spacing: 16,
               runSpacing: 16,
               children: [
@@ -1602,10 +1933,122 @@ class _ModulePagesState extends State<ModulePages> {
                     child: _metricTile(t.$1, t.$2, t.$3, t.$4, t.$5),
                   ),
               ],
-            );
-          },
-        ),
-      ],
+            ),
+            const SizedBox(height: 22),
+            Wrap(
+              spacing: 16,
+              runSpacing: 16,
+              children: [
+                SizedBox(
+                  width: chartWidth,
+                  child: _barChart(
+                    'Patients by department',
+                    byField('patients', 'department'),
+                  ),
+                ),
+                SizedBox(
+                  width: chartWidth,
+                  child: _barChart(
+                    'Appointments by status',
+                    byField('appointments', 'status'),
+                  ),
+                ),
+                SizedBox(
+                  width: chartWidth,
+                  child: _barChart(
+                    'Invoices by status',
+                    byField('billing', 'status'),
+                  ),
+                ),
+                SizedBox(
+                  width: chartWidth,
+                  child: _barChart(
+                    'Lab tests by status',
+                    byField('laboratory', 'status'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  /// Simple horizontal bar chart card.
+  Widget _barChart(String title, Map<String, int> values) {
+    const colors = [
+      AppTheme.blue,
+      Color(0xFF7C5CFC),
+      AppTheme.teal,
+      Color(0xFFE38B12),
+      Color(0xFFE5484D),
+      AppTheme.green,
+    ];
+    final entries = values.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final most = entries.isEmpty ? 1 : entries.first.value;
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppTheme.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: const TextStyle(
+              fontWeight: FontWeight.w800,
+              color: AppTheme.navy,
+              fontSize: 15,
+            ),
+          ),
+          const SizedBox(height: 16),
+          if (entries.isEmpty)
+            const Text('No data yet', style: TextStyle(color: AppTheme.muted)),
+          for (var i = 0; i < entries.length && i < 6; i++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 120,
+                    child: Text(
+                      entries[i].key,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 13),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(5),
+                      child: LinearProgressIndicator(
+                        value: entries[i].value / most,
+                        minHeight: 10,
+                        color: colors[i % colors.length],
+                        backgroundColor: const Color(0xFFF0F3F7),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  SizedBox(
+                    width: 28,
+                    child: Text(
+                      '${entries[i].value}',
+                      textAlign: TextAlign.right,
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
     );
   }
 
@@ -1674,7 +2117,7 @@ class _ModulePagesState extends State<ModulePages> {
     final info = [
       (Icons.email_outlined, 'Email', me.email.isEmpty ? '-' : me.email),
       (Icons.phone_outlined, 'Phone', me.phone.isEmpty ? '-' : me.phone),
-      (Icons.badge_outlined, 'Role', UserProfile.roleLabel),
+      (Icons.badge_outlined, 'Role', me.roleLabel),
       (
         Icons.event_outlined,
         'Member since',
@@ -1746,9 +2189,11 @@ class _ModulePagesState extends State<ModulePages> {
                               color: AppTheme.navy,
                             ),
                           ),
-                          const Text(
-                            UserProfile.roleLabel,
-                            style: TextStyle(color: AppTheme.muted),
+                          Text(
+                            me.isAdmin
+                                ? 'Admin · can see all records'
+                                : 'User',
+                            style: const TextStyle(color: AppTheme.muted),
                           ),
                         ],
                       ),

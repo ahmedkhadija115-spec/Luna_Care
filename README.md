@@ -1,43 +1,89 @@
-# LUNA CARE — Vercel deployment
+# LUNA CARE — Hospital Management System
 
-Flutter Web app (Firebase project `luna-care-9aa2c`) deployed as a static site on Vercel.
+LUNA CARE is a web application for running the day-to-day work of a hospital:
+patients, doctors and staff, appointments, clinical records, laboratory,
+pharmacy, wards and billing. It is built with **Flutter Web**, stores its data in
+**Firebase** (Authentication + Cloud Firestore) and is hosted on **Vercel**.
 
-## Vercel project settings
+## Features
 
-| Setting | Value |
+**Accounts and privacy**
+- Sign up and sign in with email and password (Firebase Authentication), with "Remember me".
+- Each person has their own profile with their name, phone and profile photo.
+- **Every user sees only the records they created.** This is enforced by the Firestore security rules on the server, not only by the app.
+- **Admin role:** an admin account can see and manage the records of all users.
+
+**Dashboard**
+- Personal greeting ("Good morning, …") and a moving slideshow of hospital photos.
+- Live numbers from the user's own data: patients (admitted), doctors (available), appointments (pending) and free beds (% occupied).
+- Upcoming appointments, patients by department, recent activity, and a revenue chart for the week, month or year.
+
+**Records (add, view, edit, delete)**
+- Patients, Doctors, Staff (picture cards with profile photos).
+- Appointments, Medical Records, Laboratory, Pharmacy, Departments, Beds, Billing and Notifications.
+- Professional forms: patient and doctor dropdowns linked to existing records, dropdowns for status/type/priority, calendar and clock pickers, and checks for numbers and phone numbers.
+- Automatic IDs for new patients (PT-…) and invoices (INV-…).
+- **Patient history:** clicking a patient shows all their appointments, medical records, lab tests and invoices. Doctors show their appointments and records.
+- **Printable invoices:** "Print invoice" opens a formatted invoice that can be printed or saved as PDF.
+
+**Tools**
+- **Search everything** from the top bar, across all pages at once.
+- **Notification bell** with the number of new and urgent notifications; opening one marks it as read.
+- **Reports & Analytics** calculated from live data: patients, appointments, bed occupancy, revenue collected, outstanding payments and lab tests, with bar charts.
+- Settings: hospital information, notification preferences, password reset email, integrations and backup information.
+- Sample records are added for every new user, so the app is never empty.
+
+## Technologies
+
+| Part | Technology |
 |---|---|
-| Root Directory | the folder that contains `pubspec.yaml`, `vercel.json` and `vercel-build.sh` (`./` if they are at the top of the repository) |
-| Framework Preset | `Other` |
-| Build Command | `bash vercel-build.sh` (already set in `vercel.json`) |
-| Output Directory | `build/web` (already set in `vercel.json`) |
-| Install Command | leave as set in `vercel.json` |
-| Node.js Version | any supported version (Node is not used by the build) |
+| App | Flutter 3.47 (Dart 3.13), Material 3, compiled for the web |
+| Login | Firebase Authentication |
+| Database | Cloud Firestore with security rules |
+| Hosting | Vercel (static site, built by `vercel-build.sh`) |
 
-`vercel.json` sets the build, install and output values, so they override the dashboard fields.
+## Project structure
 
-## Uploading to GitHub (keep the folders!)
+```
+lib/
+  main.dart                     App start, Firebase setup, login check
+  firebase_options.dart         Firebase project settings (luna-care-9aa2c)
+  core/
+    app_theme.dart              Colours and theme
+    current_user.dart           Signed-in user's name, role and photo
+    printing.dart               Printable invoice
+  data/
+    firestore_repository.dart   Reading and writing Firestore records
+    sample_records.dart         Sample records for new users
+    demo_data.dart              Example data
+  screens/
+    auth_screen.dart            Sign in / sign up
+    app_shell.dart              Sidebar, top bar, search, notifications bell
+    dashboard_page.dart         Dashboard
+    module_pages.dart           All record pages, reports, profile, settings
+web/                            Web page, icons
+assets/images/                  Photos
+firestore.rules                 Database security rules
+vercel.json, vercel-build.sh    Vercel build settings
+```
 
-The repository root must be the folder that contains `pubspec.yaml`, `vercel.json`,
-`vercel-build.sh`, `lib/`, `web/` and `assets/`. Do **not** add an extra wrapper folder
-and do **not** upload files one by one with the web uploader - that flattens the folders.
-Use `git` / GitHub Desktop, or drag the *folders themselves* into Add file -> Upload files.
+## How privacy and roles work
 
-## What the build does
+Every record is saved with `createdBy` = the user's id. The app asks Firestore
+only for the user's own records, and the security rules in `firestore.rules`
+refuse any request for someone else's records. An admin (users/{uid} has
+`role: "admin"`) is allowed to read and manage all records. Users can never
+change their own role.
 
-`vercel-build.sh`:
-1. Checks for `git`, `curl`, `unzip` and `which`, and installs any that are missing with `dnf`.
-2. Marks git directories as trusted (`safe.directory`). This fixes the earlier exit code 128.
-3. Clones Flutter **3.47.9** (stable; ships Dart 3.13.x, matching `sdk: ^3.13.4` and `pubspec.lock`).
-4. Checks that the Dart version is >= 3.13.4.
-5. Runs `flutter pub get` and `flutter build web --release --base-href /`.
-6. Verifies that `build/web/index.html`, `flutter_bootstrap.js`, `main.dart.js` and `assets/` exist.
+**To make an account an admin:** Firebase Console → Firestore Database →
+`users` → the account's document → set the `role` field to `admin`.
 
-To use a different Flutter release, add a Vercel environment variable `FLUTTER_VERSION` (for example `3.47.5`).
+## Deployment
 
-`scripts/vercel-build.sh` only forwards to the root script, so older settings that point at it still work.
-
-## Firebase
-
-`lib/firebase_options.dart`, `firebase.json` and `firestore.rules` are unchanged.
-After the first deployment, add your Vercel domain (for example `luna-care.vercel.app`) in
-Firebase Console → Authentication → Settings → Authorized domains, or sign-in will be blocked on the live site.
+1. Vercel settings: Framework Preset **Other**, Root Directory `./`.
+   The build command (`bash vercel-build.sh`) and output folder (`build/web`)
+   come from `vercel.json`.
+2. `vercel-build.sh` installs Flutter 3.47.9, builds the web app and checks the output.
+3. Firebase Console → Authentication → Settings → **Authorized domains**:
+   add the Vercel address.
+4. Firebase Console → Firestore Database → **Rules**: paste `firestore.rules` and publish.

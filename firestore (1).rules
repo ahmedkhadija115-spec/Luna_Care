@@ -1,0 +1,74 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function ownsUserProfile(userId) {
+      return signedIn() && request.auth.uid == userId;
+    }
+
+    // An admin is an account whose users/{uid} document has role "admin".
+    // Only set this by hand in the Firebase Console.
+    function isAdmin() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid))
+             .data.get('role', '') == 'admin';
+    }
+
+    // Each person's own profile (name, phone, photo).
+    match /users/{userId} {
+      allow create: if ownsUserProfile(userId)
+        && request.resource.data.keys().hasOnly([
+          'fullName',
+          'email',
+          'phoneNumber',
+          'registrationDate',
+          'role'
+        ])
+        && request.resource.data.email is string
+        && request.resource.data.fullName is string
+        && request.resource.data.phoneNumber is string
+        && request.resource.data.get('role', '') != 'admin';
+      allow read: if ownsUserProfile(userId) || isAdmin();
+      // People can edit their own profile, but can never change their role.
+      allow update: if ownsUserProfile(userId)
+        && request.resource.data.get('role', '') == resource.data.get('role', '');
+      allow delete: if ownsUserProfile(userId);
+    }
+
+    // Hospital records: every person sees and changes only the records they
+    // created themselves. An admin can see and manage everyone's records.
+    function hospitalCollections() {
+      return [
+        'patients', 'doctors', 'staff', 'appointments', 'departments',
+        'medicalRecords', 'laboratory', 'pharmacy', 'billing', 'beds',
+        'notifications'
+      ];
+    }
+
+    function ownsRecord() {
+      return signedIn() && resource.data.createdBy == request.auth.uid;
+    }
+
+    function createsOwnRecord() {
+      return signedIn() && request.resource.data.createdBy == request.auth.uid;
+    }
+
+    match /{collection}/{documentId} {
+      allow read, delete: if collection in hospitalCollections()
+        && (ownsRecord() || isAdmin());
+      allow create: if collection in hospitalCollections() && createsOwnRecord();
+      allow update: if collection in hospitalCollections()
+        && (ownsRecord() || isAdmin())
+        && request.resource.data.createdBy == resource.data.createdBy;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

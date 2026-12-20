@@ -41,22 +41,54 @@ class FirestoreRepository {
     });
   }
 
-  /// The signed-in user's records in a collection, once (used for dropdowns).
-  Future<List<Map<String, dynamic>>> list(String name) async {
+  // Admin check for the signed-in user, looked up once per account.
+  String? _roleUid;
+  Future<bool>? _admin;
+
+  /// True if this account's users/{uid} document has role "admin".
+  /// Admins are set by hand in the Firebase Console.
+  Future<bool> isAdmin() {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return Future<bool>.value(false);
+    if (_roleUid != uid || _admin == null) {
+      _roleUid = uid;
+      _admin = firestore
+          .collection('users')
+          .doc(uid)
+          .get()
+          .then(
+            (doc) =>
+                (doc.data()?['role']?.toString() ?? '').toLowerCase() ==
+                'admin',
+          )
+          .catchError((Object _) => false);
+    }
+    return _admin!;
+  }
+
+  /// Records this user may see: an admin sees everyone's, a user only their own.
+  Query<Map<String, dynamic>> _visible(String name, bool admin) {
     final uid = FirebaseAuth.instance.currentUser?.uid ?? '-';
-    final result = await collection(
-      name,
-    ).where('createdBy', isEqualTo: uid).get();
+    return admin
+        ? collection(name)
+        : collection(name).where('createdBy', isEqualTo: uid);
+  }
+
+  /// The records this user may see, once (used for dropdowns and reports).
+  Future<List<Map<String, dynamic>>> list(String name) async {
+    final admin = await isAdmin();
+    final result = await _visible(name, admin).get();
     return [
       for (final d in result.docs)
         if (!isMarker(d.id)) d.data(),
     ];
   }
 
-  /// Only the records the signed-in person created (each user sees their own).
+  /// Live updates of the records this user may see.
   Stream<QuerySnapshot<Map<String, dynamic>>> stream(String name) {
-    final uid = FirebaseAuth.instance.currentUser?.uid ?? '-';
-    return collection(name).where('createdBy', isEqualTo: uid).snapshots();
+    return Stream<bool>.fromFuture(
+      isAdmin(),
+    ).asyncExpand((admin) => _visible(name, admin).snapshots());
   }
 
   Future<void> add(String collectionName, Map<String, dynamic> data) {
